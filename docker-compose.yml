@@ -1,0 +1,107 @@
+services:
+  seguros-fallback-1:
+    build: .
+    container_name: seguros_fallback_1
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql-seguros-fallback
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: db_seguros_fallback
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      ASEGURADORA_API_URL: ${ASEGURADORA_API_URL}
+      ASEGURADORA_API_KEY: ${ASEGURADORA_API_KEY}
+      MEDICITAS_INTERNAL_URL: http://medicitas_backend:3000
+      MAX_SOLICITUDES_CONCURRENTES: 50
+      RECONCILIACION_ACTIVA: "true"
+      RECONCILIACION_LOTE: 20
+      RECONCILIACION_CRON: "*/5 * * * *"
+      LOKI_HOST: http://loki:3100
+      LOKI_APP_LABEL: seguros-fallback-service
+    depends_on:
+      mysql-seguros-fallback:
+        condition: service_healthy
+    networks:
+      - seguros_fallback_net
+      - medicitas_shared_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4010/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  seguros-fallback-2:
+    build: .
+    container_name: seguros_fallback_2
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql-seguros-fallback
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: db_seguros_fallback
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      ASEGURADORA_API_URL: ${ASEGURADORA_API_URL}
+      ASEGURADORA_API_KEY: ${ASEGURADORA_API_KEY}
+      MEDICITAS_INTERNAL_URL: http://medicitas_backend:3000
+      MAX_SOLICITUDES_CONCURRENTES: 50
+      # Solo la réplica 1 reconcilia — evita duplicar la carga hacia
+      # aseguradora-api real (ver comentario en reconciliacion.worker.js).
+      RECONCILIACION_ACTIVA: "false"
+      LOKI_HOST: http://loki:3100
+      LOKI_APP_LABEL: seguros-fallback-service
+    depends_on:
+      mysql-seguros-fallback:
+        condition: service_healthy
+    networks:
+      - seguros_fallback_net
+      - medicitas_shared_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4010/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  seguros-fallback-lb:
+    image: nginx:alpine
+    container_name: seguros_fallback_lb
+    restart: unless-stopped
+    ports:
+      - "4010:4010"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - seguros-fallback-1
+      - seguros-fallback-2
+    networks:
+      - seguros_fallback_net
+      - medicitas_shared_net
+
+  mysql-seguros-fallback:
+    image: mysql:8.0
+    container_name: mysql_seguros_fallback
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: db_seguros_fallback
+    ports:
+      - "3313:3306"
+    volumes:
+      - seguros_fallback_data:/var/lib/mysql
+      - ./sql:/docker-entrypoint-initdb.d
+    networks:
+      - seguros_fallback_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  seguros_fallback_data:
+
+networks:
+  seguros_fallback_net:
+  medicitas_shared_net:
+    external: true
